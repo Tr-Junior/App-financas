@@ -2,8 +2,15 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
 import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
 import {
-    getFirestore, doc, setDoc, onSnapshot
+    getFirestore,
+    doc,
+    runTransaction,
+    onSnapshot
 } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+// ==========================================
+// FIREBASE
+// ==========================================
 
 const firebaseConfig = {
     apiKey: "AIzaSyB6Nnu6x0vF13CgBgiFMBoHogTessmtbEk",
@@ -22,55 +29,192 @@ const db = getFirestore(app);
 const SALA_ID = "orcamento-familia-sunna";
 const docRef = doc(db, "orcamentos_compartilhados", SALA_ID);
 
-const mesAtual = () => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-};
+// ==========================================
+// DADOS INICIAIS
+// ==========================================
 
 const dadosIniciais = [
-    { id: 1, tipo: 'receita', nome: 'Salário Tarcísio', valor: 2500, status: 'pago' },
-    { id: 2, tipo: 'receita', nome: 'Salário Lilianne', valor: 2400, status: 'pago' },
-    { id: 3, tipo: 'receita', nome: 'Auxílio Lilianne', valor: 580, status: 'pago' },
-    { id: 4, tipo: 'despesa', nome: 'Cartão', valor: 4500, status: 'pendente' },
-    { id: 5, tipo: 'despesa', nome: 'Água', valor: 120, status: 'pendente' },
-    { id: 6, tipo: 'despesa', nome: 'Luz', valor: 220, status: 'pendente' },
-    { id: 7, tipo: 'despesa', nome: 'Apartamento', valor: 745, status: 'pendente' },
-    { id: 8, tipo: 'despesa', nome: 'Internet', valor: 110, status: 'pendente' },
-    { id: 9, tipo: 'despesa', nome: 'Telefone Júnior', valor: 51, status: 'pendente' },
-    { id: 10, tipo: 'despesa', nome: 'Telefone Lili', valor: 55, status: 'pendente' },
-    { id: 11, tipo: 'despesa', nome: 'Lidiane', valor: 180, status: 'pendente' },
-    { id: 12, tipo: 'despesa', nome: 'Shopee Júnior', valor: 125, status: 'pendente' },
-    { id: 13, tipo: 'despesa', nome: 'Cartão Riachuelo', valor: 98.65, status: 'pendente' },
-    { id: 14, tipo: 'despesa', nome: 'Negociação Nubank Júnior', valor: 108, status: 'pendente' },
-    { id: 15, tipo: 'despesa', nome: 'Plano de saúde', valor: 366, status: 'pago' },
-    { id: 16, tipo: 'despesa', nome: 'Carol', valor: 300, status: 'pendente' }
+    { id: 1, tipo: "receita", nome: "Salário Tarcísio", valor: 2500, status: "pago" },
+    { id: 2, tipo: "receita", nome: "Salário Lilianne", valor: 2400, status: "pago" },
+    { id: 3, tipo: "receita", nome: "Auxílio Lilianne", valor: 580, status: "pago" },
+    { id: 4, tipo: "despesa", nome: "Cartão", valor: 4500, status: "pendente" },
+    { id: 5, tipo: "despesa", nome: "Água", valor: 120, status: "pendente" },
+    { id: 6, tipo: "despesa", nome: "Luz", valor: 220, status: "pendente" },
+    { id: 7, tipo: "despesa", nome: "Apartamento", valor: 745, status: "pendente" },
+    { id: 8, tipo: "despesa", nome: "Internet", valor: 110, status: "pendente" },
+    { id: 9, tipo: "despesa", nome: "Telefone Júnior", valor: 51, status: "pendente" },
+    { id: 10, tipo: "despesa", nome: "Telefone Lili", valor: 55, status: "pendente" },
+    { id: 11, tipo: "despesa", nome: "Lidiane", valor: 180, status: "pendente" },
+    { id: 12, tipo: "despesa", nome: "Shopee Júnior", valor: 125, status: "pendente" },
+    { id: 13, tipo: "despesa", nome: "Cartão Riachuelo", valor: 98.65, status: "pendente" },
+    { id: 14, tipo: "despesa", nome: "Negociação Nubank Júnior", valor: 108, status: "pendente" },
+    { id: 15, tipo: "despesa", nome: "Plano de saúde", valor: 366, status: "pago" },
+    { id: 16, tipo: "despesa", nome: "Carol", valor: 300, status: "pendente" }
 ];
 
+// ==========================================
+// ESTADO DO SISTEMA
+// ==========================================
+
 let estado = null;
-let mesSelecionado = mesAtual();
+let mesSelecionado = obterMesAtual();
 let abaAtiva = "despesas";
 let carregado = false;
+let inicializando = false;
 
-function novoEstado(itens = []) {
+function obterMesAtual() {
+    const data = new Date();
+
+    return `${data.getFullYear()}-${String(data.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function gerarId() {
+    return crypto.randomUUID
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function criarEstado(itens = []) {
+    const mes = obterMesAtual();
+
     return {
         versao: 2,
-        mesAtual: mesAtual(),
+        mesAtual: mes,
         meses: {
-            [mesAtual()]: { itens }
+            [mes]: {
+                itens: itens
+            }
         },
         recorrentes: []
     };
 }
 
-function mesExibido(mes) {
-    const [ano, numero] = mes.split("-");
-    return new Date(Number(ano), Number(numero) - 1, 1)
-        .toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+function possuiEstruturaValida(dados) {
+    return dados &&
+        dados.versao === 2 &&
+        dados.meses &&
+        typeof dados.meses === "object" &&
+        Array.isArray(dados.recorrentes);
 }
 
-function itensDoMes() {
-    return estado?.meses?.[mesSelecionado]?.itens || [];
+function normalizarEstado(dados) {
+    const copia = JSON.parse(JSON.stringify(dados));
+
+    if (!copia.meses || typeof copia.meses !== "object") {
+        copia.meses = {};
+    }
+
+    if (!Array.isArray(copia.recorrentes)) {
+        copia.recorrentes = [];
+    }
+
+    Object.keys(copia.meses).forEach(mes => {
+        if (!Array.isArray(copia.meses[mes].itens)) {
+            copia.meses[mes].itens = [];
+        }
+    });
+
+    return copia;
 }
+
+// ==========================================
+// TRANSAÇÕES SEGURAS NO FIREBASE
+// ==========================================
+
+// Toda alteração lê a versão mais recente do banco.
+// Isso evita que dois celulares sobrescrevam
+// alterações simultâneas.
+
+async function atualizarBanco(alteracao = () => {}) {
+    return await runTransaction(db, async (transaction) => {
+
+        const snapshot = await transaction.get(docRef);
+
+        let base;
+
+        if (!snapshot.exists()) {
+            base = criarEstado(dadosIniciais);
+
+        } else {
+            const antigo = snapshot.data();
+
+            if (possuiEstruturaValida(antigo)) {
+                base = normalizarEstado(antigo);
+
+            } else {
+                // Migração dos dados antigos.
+                // Os lançamentos existentes são preservados.
+
+                base = criarEstado(
+                    Array.isArray(antigo.itens)
+                        ? antigo.itens
+                        : dadosIniciais
+                );
+            }
+        }
+
+        const resultado = alteracao(base);
+
+        transaction.set(docRef, base);
+
+        return resultado;
+    });
+}
+
+// ==========================================
+// CONEXÃO E SINCRONIZAÇÃO
+// ==========================================
+
+signInAnonymously(auth).then(() => {
+
+    onSnapshot(docRef, async (snapshot) => {
+
+        if (!snapshot.exists() ||
+            !possuiEstruturaValida(snapshot.data())) {
+
+            if (!inicializando) {
+                inicializando = true;
+
+                try {
+                    await atualizarBanco();
+                } catch (erro) {
+                    console.error("Erro ao inicializar banco:", erro);
+                    mostrarErro("Não foi possível inicializar o banco.");
+                } finally {
+                    inicializando = false;
+                }
+            }
+
+            return;
+        }
+
+        estado = normalizarEstado(snapshot.data());
+        carregado = true;
+
+        atualizarUI();
+
+    }, (erro) => {
+        console.error("Erro na sincronização:", erro);
+        mostrarErro("Erro ao sincronizar com o Firebase.");
+    });
+
+}).catch(erro => {
+    console.error("Erro na autenticação:", erro);
+    mostrarErro("Não foi possível conectar ao Firebase.");
+});
+
+function mostrarErro(mensagem) {
+    const status = document.getElementById("saldoStatus");
+
+    if (status) {
+        status.innerText = mensagem;
+        status.className = "text-xs mt-1 text-red-300 font-medium";
+    }
+}
+
+// ==========================================
+// FUNÇÕES DE EXIBIÇÃO
+// ==========================================
 
 function formatarMoeda(valor) {
     return Number(valor || 0).toLocaleString("pt-BR", {
@@ -79,143 +223,123 @@ function formatarMoeda(valor) {
     });
 }
 
-async function salvarNoFirebase() {
-    if (!estado) return;
+function nomeMes(mes) {
+    const [ano, numero] = mes.split("-").map(Number);
 
-    try {
-        await setDoc(docRef, estado);
-    } catch (erro) {
-        console.error("Erro ao salvar:", erro);
-        alert("Não foi possível salvar. Verifique sua conexão.");
-    }
+    return new Date(ano, numero - 1, 1)
+        .toLocaleDateString("pt-BR", {
+            month: "long",
+            year: "numeric"
+        });
 }
 
-// Migração automática dos dados antigos
-async function migrarDados(antigos) {
-    if (antigos.meses && antigos.recorrentes) {
-        estado = antigos;
-        return;
-    }
-
-    const mes = mesAtual();
-
-    estado = {
-        versao: 2,
-        mesAtual: mes,
-        meses: {
-            [mes]: {
-                itens: Array.isArray(antigos.itens)
-                    ? antigos.itens
-                    : dadosIniciais
-            }
-        },
-        recorrentes: []
-    };
-
-    await salvarNoFirebase();
+function mesExiste(mes) {
+    return !!estado?.meses?.[mes];
 }
 
-signInAnonymously(auth).then(() => {
-    onSnapshot(docRef, async (snap) => {
-        if (!snap.exists()) {
-            if (!carregado) {
-                estado = novoEstado(dadosIniciais);
-                await salvarNoFirebase();
-            }
-            return;
-        }
+function itensDoMes() {
+    return estado?.meses?.[mesSelecionado]?.itens || [];
+}
 
-        const recebido = snap.data();
-
-        if (!recebido.meses || !recebido.recorrentes) {
-            if (!carregado) {
-                await migrarDados(recebido);
-                carregado = true;
-            }
-            return;
-        }
-
-        estado = recebido;
-        carregado = true;
-
-        if (!estado.meses) estado.meses = {};
-        if (!estado.recorrentes) estado.recorrentes = [];
-
-        atualizarUI();
-    });
-}).catch(erro => {
-    console.error("Erro na autenticação:", erro);
-    alert("Erro ao conectar ao Firebase.");
-});
+// ==========================================
+// ATUALIZAR PAINEL
+// ==========================================
 
 function atualizarUI() {
     if (!estado) return;
 
-    document.getElementById("mesSelecionado").value = mesSelecionado;
-    document.getElementById("nomeMes").innerText = mesExibido(mesSelecionado);
-
     const itens = itensDoMes();
 
-    let totalRec = 0;
-    let totalGas = 0;
-    let gasPago = 0;
-    let gasPendente = 0;
+    document.getElementById("nomeMes").innerText =
+        nomeMes(mesSelecionado);
 
-    itens.forEach(item => {
-        const valor = Number(item.valor) || 0;
+    document.getElementById("mesSelecionado").value =
+        mesSelecionado;
 
-        if (item.tipo === "receita") {
-            totalRec += valor;
-        } else {
-            totalGas += valor;
-            if (item.status === "pago") gasPago += valor;
-            else gasPendente += valor;
-        }
-    });
+    const totalReceitas = itens
+        .filter(i => i.tipo === "receita")
+        .reduce((s, i) => s + Number(i.valor || 0), 0);
 
-    const saldo = totalRec - totalGas;
+    const totalDespesas = itens
+        .filter(i => i.tipo === "despesa")
+        .reduce((s, i) => s + Number(i.valor || 0), 0);
 
-    document.getElementById("totalReceitas").innerText = formatarMoeda(totalRec);
-    document.getElementById("totalGastos").innerText = formatarMoeda(totalGas);
-    document.getElementById("valPago").innerText = formatarMoeda(gasPago);
-    document.getElementById("valPendente").innerText = formatarMoeda(gasPendente);
-    document.getElementById("saldoTotal").innerText = formatarMoeda(saldo);
+    const totalPago = itens
+        .filter(i => i.tipo === "despesa" && i.status === "pago")
+        .reduce((s, i) => s + Number(i.valor || 0), 0);
+
+    const totalPendente = itens
+        .filter(i => i.tipo === "despesa" && i.status !== "pago")
+        .reduce((s, i) => s + Number(i.valor || 0), 0);
+
+    const saldo = totalReceitas - totalDespesas;
+
+    document.getElementById("totalReceitas").innerText =
+        formatarMoeda(totalReceitas);
+
+    document.getElementById("totalGastos").innerText =
+        formatarMoeda(totalDespesas);
+
+    document.getElementById("valPago").innerText =
+        formatarMoeda(totalPago);
+
+    document.getElementById("valPendente").innerText =
+        formatarMoeda(totalPendente);
 
     const saldoEl = document.getElementById("saldoTotal");
     const statusEl = document.getElementById("saldoStatus");
 
-    saldoEl.className = saldo >= 0
-        ? "text-3xl font-extrabold mt-1 tracking-tight text-emerald-400"
-        : "text-3xl font-extrabold mt-1 tracking-tight text-white";
+    saldoEl.innerText = formatarMoeda(saldo);
 
-    statusEl.innerText = saldo >= 0
-        ? "Superávit no período"
-        : "As despesas superam as receitas";
+    if (saldo >= 0) {
+        saldoEl.className =
+            "text-3xl font-extrabold mt-1 tracking-tight text-emerald-400";
 
-    statusEl.className = saldo >= 0
-        ? "text-xs mt-1 text-emerald-200 font-medium"
-        : "text-xs mt-1 text-red-300 font-medium";
+        statusEl.innerText = "Superávit no período";
+        statusEl.className = "text-xs mt-1 text-emerald-200 font-medium";
 
-    const percentual = totalGas > 0 ? gasPago / totalGas * 100 : 0;
+    } else {
+        saldoEl.className =
+            "text-3xl font-extrabold mt-1 tracking-tight text-white";
 
-    document.getElementById("barraPago").style.width = `${percentual}%`;
-    document.getElementById("barraPendente").style.width = `${100 - percentual}%`;
+        statusEl.innerText = "As despesas superam as receitas";
+        statusEl.className = "text-xs mt-1 text-red-300 font-medium";
+    }
+
+    const percentual = totalDespesas > 0
+        ? (totalPago / totalDespesas) * 100
+        : 0;
+
+    document.getElementById("barraPago").style.width =
+        `${percentual}%`;
+
+    document.getElementById("barraPendente").style.width =
+        `${100 - percentual}%`;
+
+    // Só permite preparar um mês ainda não criado.
 
     document.getElementById("prepararMes").classList.toggle(
-        "hidden", !!estado.meses[mesSelecionado]
+        "hidden",
+        mesExiste(mesSelecionado)
     );
 
     renderizarLista();
 }
 
+// ==========================================
+// NAVEGAÇÃO ENTRE MESES
+// ==========================================
+
 window.alterarMes = function(valor) {
     if (!valor) return;
+
     mesSelecionado = valor;
     atualizarUI();
 };
 
 window.mudarMes = function(direcao) {
     const [ano, mes] = mesSelecionado.split("-").map(Number);
+
     const data = new Date(ano, mes - 1 + direcao, 1);
 
     mesSelecionado =
@@ -224,25 +348,41 @@ window.mudarMes = function(direcao) {
     atualizarUI();
 };
 
+// ==========================================
+// ABAS DE RECEITAS E DESPESAS
+// ==========================================
+
 window.switchTab = function(aba) {
     abaAtiva = aba;
 
-    document.getElementById("btnTabDespesas").className =
-        aba === "despesas"
-            ? "flex-1 py-2 text-xs font-bold rounded-lg bg-white text-slate-900 shadow-sm"
-            : "flex-1 py-2 text-xs font-bold rounded-lg text-slate-500";
+    const btnD = document.getElementById("btnTabDespesas");
+    const btnR = document.getElementById("btnTabReceitas");
 
-    document.getElementById("btnTabReceitas").className =
-        aba === "receitas"
-            ? "flex-1 py-2 text-xs font-bold rounded-lg bg-white text-slate-900 shadow-sm"
-            : "flex-1 py-2 text-xs font-bold rounded-lg text-slate-500";
+    btnD.className = aba === "despesas"
+        ? "flex-1 py-2 text-xs font-bold rounded-lg bg-white text-slate-900 shadow-sm transition"
+        : "flex-1 py-2 text-xs font-bold rounded-lg text-slate-500 transition";
+
+    btnR.className = aba === "receitas"
+        ? "flex-1 py-2 text-xs font-bold rounded-lg bg-white text-slate-900 shadow-sm transition"
+        : "flex-1 py-2 text-xs font-bold rounded-lg text-slate-500 transition";
 
     renderizarLista();
 };
 
+// ==========================================
+// LISTAGEM DE LANÇAMENTOS
+// ==========================================
+
 function renderizarLista() {
     const lista = document.getElementById("listaTransacoes");
+
     lista.innerHTML = "";
+
+    if (!mesExiste(mesSelecionado)) {
+        lista.innerHTML =
+            '<div class="text-center py-8 text-slate-400 text-xs">Este mês ainda não foi preparado.</div>';
+        return;
+    }
 
     const filtrados = itensDoMes().filter(item =>
         abaAtiva === "despesas"
@@ -250,85 +390,153 @@ function renderizarLista() {
             : item.tipo === "receita"
     );
 
-    if (!filtrados.length) {
+    if (filtrados.length === 0) {
         lista.innerHTML =
             '<div class="text-center py-8 text-slate-400 text-xs">Nenhum registro encontrado.</div>';
         return;
     }
 
     filtrados.forEach(item => {
-        const div = document.createElement("div");
-        div.className =
-            "bg-white p-3.5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between";
 
         const pago = item.status === "pago";
-        const status = item.tipo === "receita"
-            ? (pago ? "Recebido" : "Pendente")
-            : (pago ? "Pago" : "A Pagar");
+
+        const div = document.createElement("div");
+
+        div.className =
+            "bg-white p-3.5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between";
 
         const esquerda = document.createElement("div");
         esquerda.className = "flex items-center space-x-3";
 
-        const botao = document.createElement("button");
-        botao.className = `w-6 h-6 rounded-lg border-2 ${pago ? "bg-emerald-600 border-emerald-600 text-white" : "border-slate-300"} flex items-center justify-center text-xs`;
-        botao.textContent = pago ? "✓" : "";
-        botao.onclick = () => window.alternarStatus(item.id);
+        const botaoStatus = document.createElement("button");
+
+        botaoStatus.className =
+            `w-6 h-6 rounded-lg border-2 ${
+                pago
+                    ? "bg-emerald-600 border-emerald-600 text-white"
+                    : "border-slate-300"
+            } flex items-center justify-center text-xs font-bold`;
+
+        botaoStatus.textContent = pago ? "✓" : "";
+
+        botaoStatus.onclick = () => alternarStatus(item.id);
 
         const info = document.createElement("div");
-        const nome = document.createElement("h4");
-        nome.className = "text-sm font-bold text-slate-800";
-        nome.textContent = item.nome;
+
+        const titulo = document.createElement("h4");
+        titulo.className = "text-sm font-bold text-slate-800";
+        titulo.textContent = item.nome;
 
         const etiqueta = document.createElement("span");
-        etiqueta.className = `inline-block px-2 py-0.5 mt-0.5 text-[10px] font-semibold rounded-full border ${pago ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-rose-50 text-rose-700 border-rose-200"}`;
-        etiqueta.textContent = status;
 
-        info.append(nome, etiqueta);
-        esquerda.append(botao, info);
+        etiqueta.className =
+            `inline-block px-2 py-0.5 mt-0.5 text-[10px] font-semibold rounded-full border ${
+                pago
+                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                    : "bg-rose-50 text-rose-700 border-rose-200"
+            }`;
+
+        etiqueta.textContent = item.tipo === "receita"
+            ? (pago ? "Recebido" : "Pendente")
+            : (pago ? "Pago" : "A Pagar");
+
+        info.append(titulo, etiqueta);
+        esquerda.append(botaoStatus, info);
 
         const direita = document.createElement("div");
         direita.className = "flex items-center space-x-3";
 
         const valor = document.createElement("span");
-        valor.className = `text-sm font-extrabold ${item.tipo === "receita" ? "text-emerald-600" : "text-slate-900"}`;
+
+        valor.className =
+            `text-sm font-extrabold ${
+                item.tipo === "receita"
+                    ? "text-emerald-600"
+                    : "text-slate-900"
+            }`;
+
         valor.textContent = formatarMoeda(item.valor);
 
         const excluir = document.createElement("button");
-        excluir.className = "text-slate-300 hover:text-rose-500 text-xs font-bold";
+        excluir.className =
+            "text-slate-300 hover:text-rose-500 text-xs font-bold";
+
         excluir.textContent = "×";
-        excluir.onclick = () => window.removerItem(item.id);
+        excluir.onclick = () => removerItem(item.id);
 
         direita.append(valor, excluir);
+
         div.append(esquerda, direita);
+
         lista.appendChild(div);
     });
 }
 
-window.alternarStatus = async function(id) {
-    const item = itensDoMes().find(i => i.id === id);
-    if (!item) return;
+// ==========================================
+// ALTERAR STATUS
+// ==========================================
 
-    item.status = item.status === "pago" ? "pendente" : "pago";
-    await salvarNoFirebase();
+window.alternarStatus = async function(id) {
+    try {
+        await atualizarBanco(base => {
+
+            const itens = base.meses[mesSelecionado]?.itens;
+
+            if (!itens) return;
+
+            const item = itens.find(i => String(i.id) === String(id));
+
+            if (!item) return;
+
+            item.status = item.status === "pago"
+                ? "pendente"
+                : "pago";
+        });
+
+    } catch (erro) {
+        console.error(erro);
+        alert("Não foi possível alterar o status.");
+    }
 };
+
+// ==========================================
+// EXCLUIR LANÇAMENTO
+// ==========================================
 
 window.removerItem = async function(id) {
     if (!confirm("Deseja excluir este lançamento deste mês?")) return;
 
-    const mes = estado.meses[mesSelecionado];
-    if (!mes) return;
+    try {
+        await atualizarBanco(base => {
 
-    mes.itens = mes.itens.filter(i => i.id !== id);
-    await salvarNoFirebase();
+            const mes = base.meses[mesSelecionado];
+
+            if (!mes) return;
+
+            mes.itens = mes.itens.filter(
+                item => String(item.id) !== String(id)
+            );
+        });
+
+    } catch (erro) {
+        console.error(erro);
+        alert("Não foi possível excluir o lançamento.");
+    }
 };
 
+// ==========================================
+// MODAL DE NOVO LANÇAMENTO
+// ==========================================
+
 window.openAddModal = function() {
-    if (!estado.meses[mesSelecionado]) {
-        alert("Prepare este mês antes de adicionar lançamentos.");
+
+    if (!carregado || !mesExiste(mesSelecionado)) {
+        alert("Primeiro prepare este mês.");
         return;
     }
 
     document.getElementById("formTransacao").reset();
+
     document.getElementById("modal").classList.remove("hidden");
     document.getElementById("modal").classList.add("flex");
 };
@@ -338,14 +546,18 @@ window.closeModal = function() {
     document.getElementById("modal").classList.add("hidden");
 };
 
+// ==========================================
+// SALVAR LANÇAMENTO E RECORRÊNCIA
+// ==========================================
+
 window.salvarTransacao = async function(e) {
     e.preventDefault();
 
-    if (!estado.meses[mesSelecionado]) return;
+    if (!carregado) return;
 
+    const tipo = document.getElementById("tipo").value;
     const nome = document.getElementById("descricao").value.trim();
     const valor = Number(document.getElementById("valor").value);
-    const tipo = document.getElementById("tipo").value;
     const status = document.getElementById("status").value;
     const recorrente = document.getElementById("recorrente").checked;
 
@@ -354,100 +566,187 @@ window.salvarTransacao = async function(e) {
         return;
     }
 
-    const id = Date.now();
+    const id = gerarId();
+    const recorrenteId = gerarId();
 
-    const item = { id, tipo, nome, valor, status };
+    try {
+        const resultado = await atualizarBanco(base => {
 
-    if (recorrente) {
-        const recorrenteId = `rec-${id}`;
-        item.recorrenteId = recorrenteId;
+            if (!base.meses[mesSelecionado]) return false;
 
-        estado.recorrentes.push({
-            id: recorrenteId,
-            tipo,
-            nome,
-            valor,
-            status,
-            ativo: true,
-            dia: new Date().getDate()
+            const item = {
+                id,
+                tipo,
+                nome,
+                valor,
+                status
+            };
+
+            if (recorrente) {
+                item.recorrenteId = recorrenteId;
+
+                base.recorrentes.push({
+                    id: recorrenteId,
+                    tipo,
+                    nome,
+                    valor,
+                    dia: new Date().getDate(),
+                    ativo: true
+                });
+            }
+
+            base.meses[mesSelecionado].itens.push(item);
+
+            return true;
         });
+
+        if (!resultado) {
+            alert("Este mês ainda não foi preparado.");
+            return;
+        }
+
+        closeModal();
+
+    } catch (erro) {
+        console.error(erro);
+        alert("Erro ao salvar o lançamento.");
     }
-
-    estado.meses[mesSelecionado].itens.push(item);
-
-    await salvarNoFirebase();
-    closeModal();
-    atualizarUI();
 };
 
-// Preparação manual do mês e confirmação das recorrências
+// ==========================================
+// PREPARAR NOVO MÊS
+// ==========================================
+
 window.abrirPreparacao = function() {
-    if (estado.meses[mesSelecionado]) {
+
+    if (!carregado) return;
+
+    if (mesExiste(mesSelecionado)) {
         alert("Este mês já foi preparado.");
         return;
     }
 
-    const ativas = estado.recorrentes.filter(r => r.ativo !== false);
-
     const lista = document.getElementById("listaRecorrentes");
     lista.innerHTML = "";
 
-    if (!ativas.length) {
-        lista.innerHTML =
-            '<p class="text-sm text-slate-500">Nenhuma recorrência ativa. Você poderá começar com o mês vazio.</p>';
-    }
-
-    ativas.forEach(r => {
-        const linha = document.createElement("div");
-        linha.className = "flex justify-between border-b border-slate-100 py-2 text-sm";
-
-        const nome = document.createElement("span");
-        nome.textContent = `${r.nome} (${r.tipo === "receita" ? "Receita" : "Despesa"})`;
-
-        const valor = document.createElement("strong");
-        valor.textContent = formatarMoeda(r.valor);
-
-        linha.append(nome, valor);
-        lista.appendChild(linha);
-    });
+    const ativas = estado.recorrentes.filter(
+        r => r.ativo !== false
+    );
 
     document.getElementById("tituloPreparacao").textContent =
-        `Preparar ${mesExibido(mesSelecionado)}`;
+        `Preparar ${nomeMes(mesSelecionado)}`;
+
+    if (ativas.length === 0) {
+
+        const aviso = document.createElement("p");
+        aviso.className = "text-sm text-slate-500";
+        aviso.textContent =
+            "Nenhuma recorrência cadastrada. Você poderá criar o mês vazio e adicionar lançamentos manualmente.";
+
+        lista.appendChild(aviso);
+
+    } else {
+
+        ativas.forEach(r => {
+
+            const linha = document.createElement("div");
+
+            linha.className =
+                "flex justify-between items-center border-b border-slate-100 py-3 gap-2";
+
+            const info = document.createElement("div");
+
+            const titulo = document.createElement("p");
+            titulo.className = "text-sm font-bold text-slate-800";
+            titulo.textContent = r.nome;
+
+            const subtitulo = document.createElement("p");
+            subtitulo.className = "text-xs text-slate-500";
+
+            subtitulo.textContent =
+                r.tipo === "receita" ? "Receita recorrente" : "Despesa recorrente";
+
+            info.append(titulo, subtitulo);
+
+            const valor = document.createElement("strong");
+            valor.className = "text-sm text-slate-900 whitespace-nowrap";
+            valor.textContent = formatarMoeda(r.valor);
+
+            linha.append(info, valor);
+            lista.appendChild(linha);
+        });
+    }
 
     document.getElementById("modalPreparacao").classList.remove("hidden");
     document.getElementById("modalPreparacao").classList.add("flex");
 };
+
+// ==========================================
+// FECHAR MODAL DE PREPARAÇÃO
+// ==========================================
 
 window.fecharPreparacao = function() {
     document.getElementById("modalPreparacao").classList.remove("flex");
     document.getElementById("modalPreparacao").classList.add("hidden");
 };
 
+// ==========================================
+// CONFIRMAR CRIAÇÃO DO NOVO MÊS
+// ==========================================
+
 window.confirmarPreparacao = async function() {
-    if (estado.meses[mesSelecionado]) {
+
+    if (!carregado) return;
+
+    const mes = mesSelecionado;
+
+    // IDs são gerados antes da transação para que
+    // novas tentativas não criem IDs diferentes.
+
+    try {
+
+        const resultado = await atualizarBanco(base => {
+
+            // Proteção contra confirmação simultânea.
+            // Se outro celular já criou o mês,
+            // não duplica os lançamentos.
+
+            if (base.meses[mes]) {
+                return false;
+            }
+
+            const recorrencias = base.recorrentes.filter(
+                r => r.ativo !== false
+            );
+
+            const novosItens = recorrencias.map(r => ({
+                id: gerarId(),
+                recorrenteId: r.id,
+                tipo: r.tipo,
+                nome: r.nome,
+                valor: Number(r.valor),
+                status: "pendente"
+            }));
+
+            base.meses[mes] = {
+                itens: novosItens
+            };
+
+            base.mesAtual = mes;
+
+            return true;
+        });
+
         fecharPreparacao();
-        return;
+
+        if (resultado) {
+            alert("Mês preparado com sucesso!");
+        } else {
+            alert("Este mês já foi criado em outro dispositivo. Os lançamentos não foram duplicados.");
+        }
+
+    } catch (erro) {
+        console.error("Erro ao preparar mês:", erro);
+        alert("Não foi possível preparar o mês. Tente novamente.");
     }
-
-    const recorrencias = estado.recorrentes.filter(r => r.ativo !== false);
-
-    const novosItens = recorrencias.map(r => ({
-        id: Date.now() + Math.floor(Math.random() * 1000000),
-        recorrenteId: r.id,
-        tipo: r.tipo,
-        nome: r.nome,
-        valor: Number(r.valor),
-        status: "pendente"
-    }));
-
-    estado.meses[mesSelecionado] = {
-        itens: novosItens
-    };
-
-    await salvarNoFirebase();
-    fecharPreparacao();
-    atualizarUI();
-    alert("Mês preparado com sucesso!");
 };
-
-window.closeModalPreparacao = window.fecharPreparacao;
